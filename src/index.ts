@@ -2,6 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import {
+  type Issue,
   SonarQubeClient,
   formatDate,
   formatIssueAuthor,
@@ -149,16 +150,65 @@ export const measures = async ({
 
 // ─── Source ───
 
+/** SonarQube adds these to issues found outside the main branch. */
+type ScopedIssue = Issue & { branch?: string; pullRequest?: string }
+
+const mainBranchWarning = ({ branch, pullRequest }: ScopedIssue) => {
+  const scope = pullRequest
+    ? `pull request ${pullRequest}`
+    : branch && `branch ${branch}`
+  return scope
+    ? `the issue is on ${scope} but the source is read from the main branch, so lines may differ`
+    : undefined
+}
+
+const locateIssue = async (client: SonarQubeClient, key: string) => {
+  const issue: ScopedIssue | null = await client.getIssue(key)
+  if (!issue) throw new Error(`issue not found: ${key}`)
+  const line = issue.line ?? issue.textRange?.startLine
+  if (!line)
+    throw new Error(
+      `issue ${key} is on ${issue.component} as a whole, not on a line`,
+    )
+  return {
+    component: issue.component,
+    line,
+    issue: {
+      key: issue.key,
+      rule: issue.rule,
+      severity: issue.severity,
+      type: issue.type,
+      message: issue.message,
+    },
+    warning: mainBranchWarning(issue),
+  }
+}
+
 export const issueSource = async ({
-  component,
-  line,
+  issue: issueKey,
+  component: givenComponent,
+  line: givenLine,
   contextLines,
 }: {
-  component: string
-  line: number
+  issue?: string
+  component?: string
+  line?: number
   contextLines?: number
 }) =>
   run(async (client) => {
+    if (issueKey && (givenComponent || givenLine))
+      throw new Error("pass either issue, or component and line, not both")
+    if (!issueKey && !(givenComponent && givenLine))
+      throw new Error("pass an issue key, or both component and line")
+
+    const { component, line, issue, warning } = issueKey
+      ? await locateIssue(client, issueKey)
+      : {
+          component: givenComponent!,
+          line: givenLine!,
+          issue: undefined,
+          warning: undefined,
+        }
     const source = await client.getIssueSource(
       { component, line },
       contextLines,
@@ -166,6 +216,8 @@ export const issueSource = async ({
     if (!source?.snippet)
       throw new Error(`no source found for ${component}:${line}`)
     return {
+      issue,
+      warning,
       component,
       file: stripProjectPrefix(component),
       focus: source.focus,
@@ -286,12 +338,26 @@ server.registerTool(
   "sonarqube_issue_source",
   {
     description:
-      "Show the source lines around a line of a component, as returned by sonarqube_issues (component and line)",
+      "Show the source lines around an issue, given its key, or around a component and line as returned by sonarqube_issues",
     inputSchema: {
+      issue: z
+        .string()
+        .optional()
+        .describe("Issue key; replaces component and line"),
       component: z
         .string()
-        .describe("Component key, e.g. my-project:src/index.ts"),
-      line: z.number().int().min(1).describe("Line to centre the snippet on"),
+        .optional()
+        .describe(
+          "Component key, e.g. my-project:src/index.ts. Needs line, not used with issue",
+        ),
+      line: z
+        .number()
+        .int()
+        .min(1)
+        .optional()
+        .describe(
+          "Line to centre the snippet on. Needs component, not used with issue",
+        ),
       contextLines: z
         .number()
         .int()

@@ -21,6 +21,7 @@ interface Hit {
 const hits: Hit[] = []
 let server: Server
 let failWith: number | undefined
+let issueOverride: Record<string, unknown> | null | undefined
 
 const sourceFile = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join(
   "\n",
@@ -55,20 +56,24 @@ const routes: Record<string, (query: URLSearchParams) => unknown> = {
   }),
   "/api/issues/search": () => ({
     paging: { pageIndex: 1, pageSize: 10, total: 1 },
-    issues: [
-      {
-        key: "AX1",
-        rule: "typescript:S1234",
-        severity: "MAJOR",
-        type: "BUG",
-        status: "OPEN",
-        component: "my-project:src/app.ts",
-        line: 12,
-        message: "Fix this",
-        author: "jane.doe@example.com",
-        creationDate: "2026-03-04T10:00:00+0000",
-      },
-    ],
+    issues:
+      issueOverride === null
+        ? []
+        : [
+            {
+              key: "AX1",
+              rule: "typescript:S1234",
+              severity: "MAJOR",
+              type: "BUG",
+              status: "OPEN",
+              component: "my-project:src/app.ts",
+              line: 12,
+              message: "Fix this",
+              author: "jane.doe@example.com",
+              creationDate: "2026-03-04T10:00:00+0000",
+              ...issueOverride,
+            },
+          ],
   }),
   "/api/measures/component": () => ({
     component: {
@@ -135,6 +140,7 @@ afterAll(async () => {
 beforeEach(() => {
   hits.length = 0
   failWith = undefined
+  issueOverride = undefined
 })
 
 const text = (result: { content: Array<{ text: string }> }) =>
@@ -249,6 +255,53 @@ describe("issueSource", () => {
     expect(out.end).toBe(14)
     expect(out.snippet).toContain(">   12 | line 12")
     expect(hits[0].query.get("key")).toBe("my-project:src/app.ts")
+  })
+
+  it("finds the component and line from an issue key", async () => {
+    const out = json(await issueSource({ issue: "AX1", contextLines: 1 }))
+    expect(hits[0].path).toBe("/api/issues/search")
+    expect(hits[0].query.get("issues")).toBe("AX1")
+    expect(hits[1].query.get("key")).toBe("my-project:src/app.ts")
+    expect(out.issue).toMatchObject({ key: "AX1", message: "Fix this" })
+    expect(out.focus).toBe(12)
+    expect(out.snippet).toContain(">   12 | line 12")
+    expect(out).not.toHaveProperty("warning")
+  })
+
+  it("falls back to the start of the issue's text range", async () => {
+    issueOverride = { line: undefined, textRange: { startLine: 7, endLine: 9 } }
+    expect(json(await issueSource({ issue: "AX1" })).focus).toBe(7)
+  })
+
+  it.each([
+    [{ pullRequest: "42" }, "pull request 42"],
+    [{ branch: "develop" }, "branch develop"],
+  ])("warns when the issue is outside the main branch", async (scope, name) => {
+    issueOverride = scope
+    expect(json(await issueSource({ issue: "AX1" })).warning).toContain(name)
+  })
+
+  it("returns an error for an unknown issue key", async () => {
+    issueOverride = null
+    expect(text(await issueSource({ issue: "NOPE" }))).toContain(
+      "issue not found: NOPE",
+    )
+  })
+
+  it("returns an error for an issue without a line", async () => {
+    issueOverride = { line: undefined }
+    expect(text(await issueSource({ issue: "AX1" }))).toContain("not on a line")
+    expect(hits).toHaveLength(1)
+  })
+
+  it.each([
+    {},
+    { component: "my-project:src/app.ts" },
+    { line: 3 },
+    { issue: "AX1", component: "my-project:src/app.ts", line: 3 },
+  ])("rejects an incomplete or ambiguous target: %j", async (input) => {
+    expect(text(await issueSource(input))).toContain("Error: pass")
+    expect(hits).toHaveLength(0)
   })
 
   it("returns an error when the source cannot be fetched", async () => {
