@@ -17,7 +17,7 @@
     },
     {
       "name": "sonarqube_issue_source",
-      "description": "Show the source lines around a line of a component, as returned by sonarqube_issues (component and line)"
+      "description": "Show the source lines around an issue, given its key, or around a component and line as returned by sonarqube_issues"
     },
     {
       "name": "sonarqube_branches",
