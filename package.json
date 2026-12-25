@@ -53,18 +53,18 @@
   },
   "dependencies": {
     "@kud/sonarqube": "^0.1.0",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "25.9.9",
-    "@vitest/coverage-v8": "5.0.5",
-    "eslint": "10.13.0",
-    "prettier": "3.9.10",
-    "tsx": "4.23.15",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "tsx": "4.23.16",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.72.1",
-    "vitest": "5.0.5"
+    "typescript-eslint": "8.77.0",
+    "vitest": "5.1.2"
   }
 }
